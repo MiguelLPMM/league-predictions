@@ -3,7 +3,7 @@
 // drill-down with one user's full predicted table. Scoring lives in scoring.js;
 // who can see what is enforced by RLS (entries stay hidden until the reveal).
 import { onUser } from './auth.js';
-import { initShell, lastLeague, LEAGUE_SLUGS, setNavSeason } from './shell.js';
+import { initShell, lastLeague, LEAGUE_SLUGS, setNavSeason, closeOnBack } from './shell.js';
 import { leagueLogo } from './leagues.js';
 import { mountHistoryChart } from './historyChart.js';
 import { loadLeagueHistory } from './api/history.js';
@@ -353,6 +353,7 @@ function renderBreakdown(cols) {
 
 /* -------- drill-down -------- */
 
+let releaseDrilldown = () => {}; // drops the drill-down's history entry (see closeOnBack)
 function openDrilldown(entryId) {
     const r = state.data.results.find((x) => x.entry.id === entryId);
     if (!r) return;
@@ -363,7 +364,10 @@ function openDrilldown(entryId) {
         const actual = actualRank.get(p.team_id);
         return `<tr><td>${p.position}</td><td>${crestHtml(team)}</td><td class="left">${esc(team?.name)}</td><td>${offHtml(actual == null ? null : p.position - actual)}</td></tr>`;
     }).join('');
-    $('drilldown').showModal();
+    if (!$('drilldown').open) {
+        $('drilldown').showModal();
+        releaseDrilldown = closeOnBack(() => $('drilldown').close());
+    }
     showDrilldownHistory(r);
 }
 
@@ -392,7 +396,12 @@ async function showDrilldownHistory(r) {
 }
 
 $('drilldown-close').addEventListener('click', () => $('drilldown').close());
-$('drilldown').addEventListener('close', () => { drilldownChart?.destroy(); drilldownChart = null; });
+$('drilldown').addEventListener('close', () => {
+    releaseDrilldown();
+    releaseDrilldown = () => {};
+    drilldownChart?.destroy();
+    drilldownChart = null;
+});
 $('drilldown').addEventListener('click', (e) => { if (e.target === $('drilldown')) $('drilldown').close(); });
 
 init();

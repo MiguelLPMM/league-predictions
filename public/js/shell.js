@@ -34,6 +34,47 @@ export function setNavSeason(year) {
     });
 }
 
+// The phone's back button should close whatever is open on top of the page (the menu, a
+// dialog) instead of leaving the page, which in the installed app means closing the app. So an
+// overlay takes a history entry while it is open: back pops it and closes the overlay, and an
+// overlay closed any other way (its button, Esc, the backdrop) takes its entry back out.
+const layers = [];
+let ownBacks = 0;    // history.back() calls of ours whose popstate must be ignored
+let leavingTo = null; // a link followed while overlays were open: go there once they are popped
+window.addEventListener('popstate', () => {
+    if (leavingTo) { location.href = leavingTo; return; }
+    if (ownBacks) { ownBacks--; return; }
+    const layer = layers.pop();
+    if (layer) layer.close();
+});
+
+// Call when an overlay opens, with what closes it. Returns the function to call whenever it
+// closes, however that happened. Only done in answer to a tap or key: Chrome skips over history
+// entries a page adds by itself, so back would then leave the page even more surely.
+export function closeOnBack(close) {
+    if (navigator.userActivation && !navigator.userActivation.isActive) return () => {};
+    const layer = { close };
+    layers.push(layer);
+    history.pushState({ layer: layers.length }, '');
+    return () => {
+        const i = layers.indexOf(layer);
+        if (i === -1) return; // closed by back: its entry is already gone
+        layers.splice(i, 1);
+        ownBacks++;
+        history.back();
+    };
+}
+
+// Following a link from inside an overlay first pops the overlays' entries, so back from the
+// next page lands on this page as it was, not on a stale "menu open" entry.
+function leaveTo(href) {
+    if (!layers.length) { location.href = href; return; }
+    leavingTo = href;
+    const n = layers.length;
+    layers.length = 0;
+    history.go(-n);
+}
+
 export function initShell({ league, page = 'predictions' }) {
     rememberLeague(league);
     const pageHref = (slug) => `/${page === 'profile' ? 'predictions' : page}?league=${slug}`;
@@ -73,7 +114,11 @@ export function initShell({ league, page = 'predictions' }) {
     document.body.append(overlay, sidebar);
 
     const toggle = document.getElementById('hamburger-toggle');
+    let released = null; // set while the menu is open and holds a history entry
     const setOpen = (open) => {
+        if (open === sidebar.classList.contains('open')) return;
+        if (open) released = closeOnBack(() => { released = null; setOpen(false); });
+        else if (released) { const r = released; released = null; r(); }
         sidebar.classList.toggle('open', open);
         sidebar.setAttribute('aria-hidden', String(!open));
         overlay.hidden = !open;
@@ -82,6 +127,12 @@ export function initShell({ league, page = 'predictions' }) {
     toggle.addEventListener('click', () => setOpen(true));
     document.getElementById('sidebar-close').addEventListener('click', () => setOpen(false));
     overlay.addEventListener('click', () => setOpen(false));
+    sidebar.addEventListener('click', (e) => {
+        const a = e.target.closest('a[href]');
+        if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+        e.preventDefault();
+        leaveTo(a.href);
+    });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setOpen(false); });
 
     renderThemeSwitch();
@@ -148,8 +199,9 @@ export function confirmDialog({ title, body, confirmLabel = 'Confirm' }) {
             const v = e.target.closest('button')?.value;
             if (v) dlg.close(v);
         });
-        dlg.addEventListener('close', () => { resolve(dlg.returnValue === 'ok'); dlg.remove(); });
         document.body.appendChild(dlg);
         dlg.showModal();
+        const released = closeOnBack(() => dlg.close('cancel'));
+        dlg.addEventListener('close', () => { released(); resolve(dlg.returnValue === 'ok'); dlg.remove(); });
     });
 }
